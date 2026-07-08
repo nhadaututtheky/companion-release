@@ -121,12 +121,24 @@ jobs:
           REPO="${{ env.RELEASE_REPO }}"
           BUNDLE_DIR="src-tauri/target/release/bundle"
 
-          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
+          # Ensure the release exists. The three matrix jobs (win/mac/linux)
+          # run this concurrently and RACE: two jobs can both pass `release
+          # view` while the release is still absent, then both call `release
+          # create` — the loser gets HTTP 422 "already_exists". Because the
+          # step runs with `-e`, that 422 previously aborted the whole step,
+          # so the losing platform's installers were never uploaded (e.g.
+          # macOS .dmg missing from an otherwise-green release). Re-check with
+          # `release view` after a failed create: if a concurrent job created
+          # it, we continue and upload; if the release genuinely doesn't exist
+          # (a real error), the fallback view also fails and the step fails.
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$REPO" --title "Companion $TAG" \
               --notes "## Companion $TAG
 
           Download the installer for your platform below.
-          More info: https://companion.theio.vn"
+          More info: https://companion.theio.vn" \
+            || gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1
+          fi
 
           for f in $(find "$BUNDLE_DIR" \( \
             -name "*.msi" -o -name "*.exe" -o -name "*.dmg" \
