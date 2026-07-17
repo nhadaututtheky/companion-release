@@ -42,7 +42,9 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          # Bun is only the frontend toolchain. Pin it so setup does not depend
+          # on a live GitHub API lookup for the latest oven-sh/bun tag.
+          bun-version: "1.3.7"
 
       - name: Install JS dependencies
         run: bun install --frozen-lockfile
@@ -66,7 +68,31 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: |
+            ./server-rs
+            ./src-tauri -> target
+
+      - name: Build native Rust server sidecar
+        shell: bash
+        run: |
+          TARGET_TRIPLE=$(cd server-rs && rustc -Vv | grep '^host:' | awk '{print $2}')
+          SOURCE_BINARY="server-rs/target/release/companion-server-rs"
+          SIDECAR_NAME="companion-server-rs-${TARGET_TRIPLE}"
+
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            SOURCE_BINARY="${SOURCE_BINARY}.exe"
+            SIDECAR_NAME="${SIDECAR_NAME}.exe"
+          fi
+
+          (
+            cd server-rs
+            cargo build --release --locked --bin companion-server-rs
+          )
+
+          mkdir -p src-tauri/binaries
+          cp "$SOURCE_BINARY" "src-tauri/binaries/$SIDECAR_NAME"
+          cp "$SOURCE_BINARY" "src-tauri/$SIDECAR_NAME"
+          ls -lh "src-tauri/binaries/$SIDECAR_NAME" "src-tauri/$SIDECAR_NAME"
 
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
@@ -79,23 +105,6 @@ jobs:
           cp -r out ../../src-tauri/web
           echo "Web export files:"
           ls -la ../../src-tauri/web/ | head -20
-
-      - name: Build Rust server sidecar
-        shell: bash
-        run: |
-          # The Bun server was deleted in v0.40.0 — the sidecar is now the native
-          # Rust binary. tauri.conf.json externalBin = "companion-server-rs", so Tauri
-          # resolves src-tauri/companion-server-rs-<target-triple>[.exe] at bundle time.
-          TARGET_TRIPLE=$(rustc -Vv | grep '^host:' | awk '{print $2}')
-          cargo build --release --manifest-path server-rs/Cargo.toml --bin companion-server-rs
-          BIN="server-rs/target/release/companion-server-rs"
-          OUT="src-tauri/companion-server-rs-${TARGET_TRIPLE}"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            BIN="${BIN}.exe"
-            OUT="${OUT}.exe"
-          fi
-          cp "$BIN" "$OUT"
-          ls -lh src-tauri/companion-server-rs-*
 
       - name: Build Tauri app
         shell: bash
@@ -309,7 +318,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.3.7"
 
       - name: Deploy landing to Cloudflare Pages
         env:

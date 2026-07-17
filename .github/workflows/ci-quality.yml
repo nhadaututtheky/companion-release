@@ -38,32 +38,29 @@ jobs:
       - name: Format check
         run: bun run format:check
 
-      - name: Type check (shared)
-        run: cd packages/shared && bun run check
-
-      - name: Type check (server)
-        run: cd packages/server && bun run check
-
-      - name: Type check (web)
-        run: cd packages/web && bun run check
-
-      - name: Test (server)
-        run: |
-          cd packages/server
-          failed=0
-          for f in src/services/*.test.ts src/tests/*.test.ts; do
-            echo "::group::$f"
-            if ! bun test "$f"; then
-              failed=1
-            fi
-            echo "::endgroup::"
-          done
-          exit $failed
+      - name: Check frontend workspaces and version metadata
+        run: bun run check
 
       - name: Test (web)
-        run: cd packages/web && bun test
+        run: bun run test
 
       - name: Build (web)
         run: cd packages/web && bun run build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:3579
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server-rs
+
+      - name: Clippy (Rust backend)
+        working-directory: server-rs
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test (Rust backend)
+        working-directory: server-rs
+        run: cargo test --locked
